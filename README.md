@@ -1,52 +1,52 @@
 # AI Mastery in 30 Days
 
-Open-access 30-day developer curriculum and client-side AI engineering workbench covering LLM fundamentals, structured prompting, multimodal tooling, RAG pipelines, Model Context Protocol (MCP), autonomous agents, local Ollama inference, and OWASP LLM security.
+Client-side 30-day AI engineering study portal built in React and TypeScript covering RAG, MCP, Ollama, and LLM security.
 
-- **Live Site:** [https://ai-mastery.nealfrazier.tech/](https://ai-mastery.nealfrazier.tech/)
-- **Repository:** [https://github.com/1nc0gn30/AI-Mastery-In-30-Days](https://github.com/1nc0gn30/AI-Mastery-In-30-Days)
-- **Stack:** React 19, TypeScript, Vite 6, Tailwind CSS 4
-- **Access Model:** 100% free and unlocked — zero accounts, paywalls, or backend API keys required
+## What It Does
 
-## What Is Included
+- **30-Day AI Curriculum (`src/data/curriculum.ts`):** Covers LLM fundamentals, structured prompting, multimodal tooling, RAG pipelines, Model Context Protocol (MCP), agents, local Ollama inference, and OWASP LLM security across four tracks (`Foundations`, `Multimodal`, `Advanced`, `Agents & Security`).
+- **Interactive AI Lab (`src/components/InteractiveLab.tsx`, `src/lib/aiLabEngine.ts`):** Runs four client-side tools in the browser:
+  - **Prompt Builder & Linter:** P.C.T.F. composer with Zero-Shot, Few-Shot, Chain-of-Thought, Tree-of-Thoughts, and ReAct templates plus static quality scoring.
+  - **Token, Cost & VRAM Lab:** Deterministic BPE-style subword inspector, 30-day API cost calculator, and Ollama GGUF VRAM estimator (`Q4`, `Q8`, `FP16`).
+  - **RAG Chunk & Retrieval Simulator:** Configurable chunk size/overlap splitter with live TF-IDF cosine similarity ranking.
+  - **Prompt Injection Red-Team Lab:** OWASP LLM01 static analyzer for overrides, delimiter breakouts, jailbreaks, and secret/PII leaks with XML-delimited prompt hardening.
+- **Per-Day Quizzes & Study Journal (`src/components/DayQuiz.tsx`, `src/components/DayJournal.tsx`):** Includes 30 multiple-choice engineering questions (`src/data/quizzes.ts`) and per-day study notes persisted in `localStorage` with Markdown (`.md`) export.
+- **Fast Navigation:** Supports keyword/tag search, category and completion filters, `?day=N` deep-links, and `Alt+Left` / `Alt+Right` keyboard stepping.
 
-1. **30 Structured Daily Modules** (`src/data/curriculum.ts`)
-   - Four tracks: `Foundations`, `Multimodal`, `Advanced`, and `Agents & Security`.
-   - Search by keyword/tag, filter by category or completion state, deep-link directly via `?day=N`, and navigate via `Alt+Left` / `Alt+Right`.
-   - Progress, quiz pass history, and per-day study notes persist locally in `localStorage` and export to a single Markdown study log (`.md`).
-2. **Per-Day Knowledge Checks** (`src/data/quizzes.ts`)
-   - 30 targeted engineering multiple-choice questions with concrete technical explanations and instant feedback.
-3. **Interactive Client-Side AI Lab** (`src/components/InteractiveLab.tsx` + `src/lib/aiLabEngine.ts`)
-   - **Prompt Builder & Linter:** Structured P.C.T.F. composer with Zero-Shot, Few-Shot, Chain-of-Thought, Tree-of-Thoughts, and ReAct templates plus static quality scoring and cliché detection.
-   - **Token, Cost & VRAM Lab:** Deterministic BPE-style subword boundary inspector, 30-day API cost calculator across leading cloud & local models, and Ollama GGUF VRAM estimator (`Q4` / `Q8` / `FP16`).
-   - **RAG Chunk & Retrieval Simulator:** Adjustable chunk size/overlap splitter with live in-browser TF-IDF cosine similarity ranking.
-   - **Prompt Injection Red-Team Lab:** OWASP LLM01 static analyzer for direct overrides, delimiter breakouts, roleplay jailbreaks, and secret/PII leaks with XML-delimited hardened prompt generation.
+## Tech Stack & Structure
 
-## Local Development
+- **Frontend:** React 19, TypeScript 5.8, Vite 6, Tailwind CSS 4 (`@tailwindcss/vite`), `lucide-react`, `motion`, `react-markdown`
+- **Testing & Hosting:** `tsx` test runner (`tests/aiLabEngine.test.ts`), Netlify static build (`dist/`) via `netlify.toml`
 
-### Prerequisites
-- Node.js 22+
-- npm 10+
+| Path | Purpose |
+| :--- | :--- |
+| `src/App.tsx` | Study portal layout, filtering, and keyboard/URL day routing |
+| `src/components/` | `InteractiveLab`, `DayQuiz`, `DayJournal`, `OnboardingModal`, `SupportFooter` |
+| `src/data/` | 30-day `curriculum.ts` modules and `quizzes.ts` question bank |
+| `src/lib/aiLabEngine.ts` | Client-side prompt linter, BPE/VRAM estimators, RAG TF-IDF, and OWASP analyzer |
+| `public/` | Static icons, `ai.txt`, `manifest.json`, `robots.txt`, `sitemap.xml`, `_redirects` |
+| `tests/aiLabEngine.test.ts` | Unit tests for the client-side AI lab engine |
 
-### Install & Run
+## Quickstart
+
 ```bash
+git clone https://github.com/1nc0gn30/AI-Mastery-In-30-Days.git
+cd AI-Mastery-In-30-Days
 npm install
 npm run dev
 ```
-The dev server starts at `http://localhost:3000`.
 
-### Verify (Typecheck, Unit Tests, Production Build)
+The Vite dev server runs on `http://localhost:3000`.
+
+### Verification & Build
+
 ```bash
-npm run lint
-npm test
-npm run build
-npm run preview
+npm run lint    # TypeScript type-check (tsc --noEmit)
+npm test        # Run tests/aiLabEngine.test.ts via tsx
+npm run build   # Build production bundle into dist/
+npm run preview # Preview the production build locally
 ```
 
-## Deployment (Netlify)
-- Configuration is managed in [`netlify.toml`](./netlify.toml) (`command = "npm run build"`, `publish = "dist"`, security headers, and SPA catch-all redirect).
-- SEO/AEO assets live in `index.html` (`WebApplication`, `Course`, and `FAQPage` JSON-LD `@graph`), `public/robots.txt`, `public/sitemap.xml`, and `public/og-card.png`.
+---
 
-## Attribution & Support
-Engineered by **Neal Frazier Tech (@1nc0gn30)** • [NullAI Platform](https://nullai.tech).
-
-If this curriculum helps your team or study group, optional support is available via [Buy Us a Coffee](https://buy.stripe.com/3cIfZg27PdKo2D64Ocfw40X).
+Engineered by Neal Frazier Tech ([@1nc0gn30](https://github.com/1nc0gn30)) • [NullAI Platform](https://nullai.tech)

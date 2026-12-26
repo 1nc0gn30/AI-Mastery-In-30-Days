@@ -1,8 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      try { if (localStorage.getItem('ai-mastery-theme') === 'light') document.documentElement.classList.remove('dark'); } catch (e) {}
+    </script>
     <title>AI Mastery in 30 Days — Free Interactive AI Course &amp; Lab</title>
     <meta name="description" content="Learn AI in 30 days free: 30 hands-on lessons on LLMs, prompt engineering, RAG, MCP, and AI agents plus 6 in-browser labs. No account or API key required." />
     <meta name="keywords" content="AI mastery in 30 days, learn AI in 30 days free, free AI course, prompt engineering, RAG tutorial, Model Context Protocol, MCP, AI agents, LLM security, Ollama" />

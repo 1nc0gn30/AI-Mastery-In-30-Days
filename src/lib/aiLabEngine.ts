@@ -8,7 +8,7 @@
  *  5. Markdown study log exporter
  */
 
-export type LabTabId = 'prompt' | 'tokens' | 'rag' | 'security';
+export type LabTabId = 'prompt' | 'tokens' | 'rag' | 'attention' | 'architecture' | 'security';
 
 export interface TokenPiece {
   index: number;
@@ -152,6 +152,14 @@ export const MODEL_PROFILES: ModelPricingProfile[] = [
     contextWindow: 1_000_000,
     inputPer1M: 0.15,
     outputPer1M: 0.6,
+  },
+  {
+    id: 'claude-opus-4',
+    name: 'Claude Opus 4',
+    provider: 'Anthropic',
+    contextWindow: 200_000,
+    inputPer1M: 15.0,
+    outputPer1M: 75.0,
   },
   {
     id: 'claude-sonnet-4',
@@ -403,6 +411,20 @@ export interface RagChunkResult {
   tokenEstimate: number;
   score: number;
   matchedTerms: string[];
+  overlapPrefixChars: number;
+  overlapSuffixChars: number;
+  overlapTokenEstimate: number;
+}
+
+export interface RagEmbeddingStats {
+  totalChunks: number;
+  totalTokens: number;
+  avgTokensPerChunk: number;
+  totalOverlapTokens: number;
+  overlapOverheadPct: number;
+  storageKb1536: number;
+  storageKb384: number;
+  embeddingCostUsd1536: number;
 }
 
 const STOP_WORDS = new Set([
@@ -421,9 +443,24 @@ export function chunkAndRetrieve(
   chunkSizeChars: number,
   overlapChars: number,
   topK = 3
-): { chunks: RagChunkResult[]; topMatches: RagChunkResult[] } {
+): { chunks: RagChunkResult[]; topMatches: RagChunkResult[]; embeddingStats: RagEmbeddingStats } {
   const cleanDoc = documentText.trim();
-  if (!cleanDoc) return { chunks: [], topMatches: [] };
+  if (!cleanDoc) {
+    return {
+      chunks: [],
+      topMatches: [],
+      embeddingStats: {
+        totalChunks: 0,
+        totalTokens: 0,
+        avgTokensPerChunk: 0,
+        totalOverlapTokens: 0,
+        overlapOverheadPct: 0,
+        storageKb1536: 0,
+        storageKb384: 0,
+        embeddingCostUsd1536: 0,
+      },
+    };
+  }
 
   const safeChunkSize = Math.max(80, Math.min(2000, chunkSizeChars));
   const safeOverlap = Math.max(0, Math.min(Math.floor(safeChunkSize * 0.6), overlapChars));
@@ -491,7 +528,7 @@ export function chunkAndRetrieve(
   }
   const queryNorm = Math.sqrt(queryNormSq);
 
-  const chunks: RagChunkResult[] = rawChunks.map((ch) => {
+  const chunks: RagChunkResult[] = rawChunks.map((ch, idx) => {
     const tf = new Map<string, number>();
     for (const t of ch.terms) {
       tf.set(t, (tf.get(t) ?? 0) + 1);
@@ -516,6 +553,13 @@ export function chunkAndRetrieve(
     const score =
       queryNorm > 0 && docNorm > 0 ? Number((dot / (queryNorm * docNorm)).toFixed(4)) : 0;
 
+    const prev = idx > 0 ? rawChunks[idx - 1] : null;
+    const next = idx < rawChunks.length - 1 ? rawChunks[idx + 1] : null;
+    const overlapPrefixChars = prev ? Math.max(0, Math.min(ch.text.length, prev.endChar - ch.startChar)) : 0;
+    const overlapSuffixChars = next ? Math.max(0, Math.min(ch.text.length, ch.endChar - next.startChar)) : 0;
+    const overlapPrefixText = overlapPrefixChars > 0 ? ch.text.slice(0, overlapPrefixChars) : '';
+    const overlapTokenEstimate = overlapPrefixText ? tokenizeText(overlapPrefixText).tokenCount : 0;
+
     return {
       id: ch.id,
       startChar: ch.startChar,
@@ -524,14 +568,264 @@ export function chunkAndRetrieve(
       tokenEstimate: tokenizeText(ch.text).tokenCount,
       score,
       matchedTerms: matchedTerms.sort(),
+      overlapPrefixChars,
+      overlapSuffixChars,
+      overlapTokenEstimate,
     };
   });
+
+  const totalTokens = chunks.reduce((sum, c) => sum + c.tokenEstimate, 0);
+  const totalOverlapTokens = chunks.reduce((sum, c) => sum + c.overlapTokenEstimate, 0);
+  const baseDocTokens = Math.max(1, tokenizeText(cleanDoc).tokenCount);
+  const overlapOverheadPct = Number(((totalOverlapTokens / baseDocTokens) * 100).toFixed(1));
+  // 1536-dim float32 = 6144 bytes/vector; 384-dim float32 = 1536 bytes/vector
+  const storageKb1536 = Number(((chunks.length * 1536 * 4) / 1024).toFixed(2));
+  const storageKb384 = Number(((chunks.length * 384 * 4) / 1024).toFixed(2));
+  // text-embedding-3-small ~$0.02 / 1M tokens
+  const embeddingCostUsd1536 = Number(((totalTokens / 1_000_000) * 0.02).toFixed(6));
 
   const topMatches = [...chunks]
     .sort((a, b) => b.score - a.score)
     .slice(0, Math.max(1, topK));
 
-  return { chunks, topMatches };
+  return {
+    chunks,
+    topMatches,
+    embeddingStats: {
+      totalChunks: chunks.length,
+      totalTokens,
+      avgTokensPerChunk: chunks.length > 0 ? Math.round(totalTokens / chunks.length) : 0,
+      totalOverlapTokens,
+      overlapOverheadPct,
+      storageKb1536,
+      storageKb384,
+      embeddingCostUsd1536,
+    },
+  };
+}
+
+/* =========================================================================
+ * 3B. Cosine Similarity & Scaled Dot-Product Self-Attention Explorer
+ * ========================================================================= */
+
+export interface EmbeddedPhrase {
+  id: number;
+  text: string;
+  vector: number[]; // normalized 16-dim deterministic embedding
+  norm: number;
+}
+
+export interface SimilarityMatrixResult {
+  items: EmbeddedPhrase[];
+  cosineMatrix: number[][];
+  distanceMatrix: number[][];
+}
+
+const CONCEPT_AXES: Array<string[]> = [
+  ['rag', 'retrieval', 'chunk', 'vector', 'embedding', 'cosine', 'index', 'search', 'document', 'corpus'],
+  ['token', 'context', 'window', 'bpe', 'subword', 'cost', 'pricing', 'budget', 'prompt'],
+  ['attention', 'transformer', 'softmax', 'query', 'key', 'value', 'matrix', 'head', 'weight', 'layer'],
+  ['ollama', 'local', 'gguf', 'quantization', 'vram', 'gpu', 'weights', 'inference', 'model', 'llama'],
+  ['security', 'injection', 'owasp', 'jailbreak', 'delimiter', 'secret', 'pii', 'firewall', 'guardrail'],
+  ['agent', 'tool', 'mcp', 'react', 'workflow', 'loop', 'plan', 'execute', 'memory'],
+  ['json', 'schema', 'format', 'structured', 'output', 'parser', 'type', 'validation'],
+  ['css', 'html', 'browser', 'mobile', 'layout', 'grid', 'pixel', 'responsive', 'ui'],
+];
+
+function fnv1aHash(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function embedPhrase16(text: string): number[] {
+  const vec = new Array<number>(16).fill(0);
+  const terms = extractTerms(text);
+  const tokens = terms.length > 0 ? terms : (text.toLowerCase().match(/[a-z0-9]+/g) ?? []);
+
+  for (const term of tokens) {
+    // First 8 dims capture domain concept alignment
+    for (let axis = 0; axis < CONCEPT_AXES.length; axis++) {
+      if (CONCEPT_AXES[axis].some((kw) => term.includes(kw) || kw.includes(term))) {
+        vec[axis] += 1.4;
+      }
+    }
+    // Remaining 8 dims capture hashed lexical & trigram signatures
+    const h1 = fnv1aHash(term);
+    vec[8 + (h1 % 8)] += 0.9;
+    if (term.length >= 3) {
+      for (let i = 0; i <= term.length - 3; i++) {
+        const tri = term.slice(i, i + 3);
+        const ht = fnv1aHash(tri);
+        vec[8 + (ht % 8)] += 0.35;
+      }
+    }
+  }
+
+  const normSq = vec.reduce((s, v) => s + v * v, 0);
+  const norm = Math.sqrt(normSq);
+  if (norm === 0) return vec;
+  return vec.map((v) => Number((v / norm).toFixed(4)));
+}
+
+export function computeSimilarityMatrix(phrases: string[]): SimilarityMatrixResult {
+  const items: EmbeddedPhrase[] = phrases.map((raw, idx) => {
+    const vector = embedPhrase16(raw);
+    const norm = Number(Math.sqrt(vector.reduce((s, v) => s + v * v, 0)).toFixed(4));
+    return { id: idx, text: raw, vector, norm };
+  });
+
+  const n = items.length;
+  const cosineMatrix: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+  const distanceMatrix: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      const a = items[i].vector;
+      const b = items[j].vector;
+      let dot = 0;
+      let distSq = 0;
+      for (let d = 0; d < a.length; d++) {
+        dot += a[d] * b[d];
+        const diff = a[d] - b[d];
+        distSq += diff * diff;
+      }
+      const denom = items[i].norm * items[j].norm;
+      cosineMatrix[i][j] = denom > 0 ? Number(Math.max(-1, Math.min(1, dot / denom)).toFixed(3)) : 0;
+      distanceMatrix[i][j] = Number(Math.sqrt(distSq).toFixed(3));
+    }
+  }
+
+  return { items, cosineMatrix, distanceMatrix };
+}
+
+export type AttentionHeadMode = 'syntax' | 'coreference' | 'positional' | 'semantic' | 'long_range';
+
+export interface SelfAttentionResult {
+  tokens: string[];
+  headMode: AttentionHeadMode;
+  temperature: number;
+  weights: number[][];
+  logits: number[][];
+  entropyByToken: number[];
+}
+
+const PRONOUN_RE = /^(it|they|them|this|that|which|who|he|she|its|their)$/i;
+const ACTION_RE = /(ed|ing|es|s)$|^(compute|attend|retrieve|embed|scale|route|check|verify|carry|carried|attended|uses|runs|return|await|const|let|def|patched|leaked|quantize|retrieves|cites)$/i;
+const SYNTAX_OP_RE = /^[()[\]{}=+\-*/.,;:<>!?]+$/;
+const SYNTAX_KW_RE = /^(const|let|var|function|return|async|await|if|else|for|while|def|class|the|a|an|in|of|to|with|before|because|so)$/i;
+
+export function computeSelfAttention(
+  sentence: string,
+  headMode: AttentionHeadMode = 'semantic',
+  temperature = 1.0
+): SelfAttentionResult {
+  const tokens = (sentence.trim().match(/[A-Za-z0-9_'-]+|[()[\]{}=+\-*/.,;:<>!?]/g) ?? []).slice(0, 14);
+  const safeTemp = Math.max(0.15, Math.min(3.0, temperature));
+  const n = tokens.length;
+
+  if (n === 0) {
+    return { tokens: [], headMode, temperature: safeTemp, weights: [], logits: [], entropyByToken: [] };
+  }
+
+  const dk = 8;
+  const invSqrtDk = 1 / Math.sqrt(dk);
+
+  // Build deterministic 8-dim Q & K vectors per token
+  const qVecs: number[][] = [];
+  const kVecs: number[][] = [];
+
+  for (let i = 0; i < n; i++) {
+    const tok = tokens[i];
+    const emb16 = embedPhrase16(tok);
+    const base8 = emb16.slice(0, 8).map((v, idx) => v + emb16[8 + idx] * 0.65);
+    const isPronoun = PRONOUN_RE.test(tok) ? 1 : 0;
+    const isVerb = ACTION_RE.test(tok) && !isPronoun ? 1 : 0;
+    const isContent = tok.length >= 4 && !STOP_WORDS.has(tok.toLowerCase()) && !SYNTAX_OP_RE.test(tok) ? 1 : 0;
+
+    const q = [...base8];
+    const k = [...base8];
+    q[0] += isPronoun * 1.3;
+    k[0] += isContent * 1.15;
+    q[1] += isVerb * 1.1;
+    k[1] += isContent * 0.9;
+    qVecs.push(q);
+    kVecs.push(k);
+  }
+
+  const logits: number[][] = [];
+  const weights: number[][] = [];
+  const entropyByToken: number[] = [];
+
+  for (let i = 0; i < n; i++) {
+    const rowLogits: number[] = [];
+    for (let j = 0; j < n; j++) {
+      let dot = 0;
+      for (let d = 0; d < dk; d++) dot += qVecs[i][d] * kVecs[j][d];
+      let score = dot * invSqrtDk * 2.4;
+
+      const dist = Math.abs(i - j);
+      const ti = tokens[i];
+      const tj = tokens[j];
+
+      if (headMode === 'positional') {
+        score = score * 0.3 + (dist === 0 ? 1.5 : 2.3 / (1 + dist * 0.95));
+      } else if (headMode === 'coreference' || headMode === 'long_range') {
+        const isRef =
+          PRONOUN_RE.test(ti) &&
+          j < i &&
+          tj.length >= 4 &&
+          !STOP_WORDS.has(tj.toLowerCase()) &&
+          !SYNTAX_OP_RE.test(tj);
+        const isNounAntecedent = isRef && j >= 1 && j <= Math.max(1, i - 2);
+        score = score * 0.75 + (isRef ? 2.1 : 0) + (isNounAntecedent ? 0.65 : 0) + (dist >= 2 ? 0.4 : -0.2);
+      } else if (headMode === 'syntax') {
+        const matchingDelim =
+          (ti === ')' && tj === '(') ||
+          (ti === '(' && tj === ')') ||
+          (ti === ']' && tj === '[') ||
+          (ti === '[' && tj === ']') ||
+          (ti === '}' && tj === '{') ||
+          (ti === '{' && tj === '}');
+        const opNeighbor = (SYNTAX_OP_RE.test(ti) || SYNTAX_OP_RE.test(tj)) && dist === 1;
+        const detToNoun = SYNTAX_KW_RE.test(ti) && j === i + 1;
+        const verbToSubj = ACTION_RE.test(ti) && j === i - 1;
+        const codePair = SYNTAX_KW_RE.test(ti) && SYNTAX_OP_RE.test(tj) && dist <= 3;
+        score =
+          score * 0.45 +
+          (matchingDelim ? 2.8 : 0) +
+          (opNeighbor ? 1.65 : 0) +
+          (detToNoun ? 1.7 : 0) +
+          (verbToSubj ? 1.45 : 0) +
+          (codePair ? 1.1 : 0) +
+          (dist === 1 ? 0.4 : 0);
+      } else {
+        // semantic head
+        if (i === j) score += 0.45;
+      }
+
+      rowLogits.push(Number((score / safeTemp).toFixed(3)));
+    }
+    logits.push(rowLogits);
+
+    const maxLogit = Math.max(...rowLogits);
+    const exps = rowLogits.map((l) => Math.exp(l - maxLogit));
+    const sumExp = exps.reduce((a, b) => a + b, 0);
+    const probs = exps.map((e) => Number((e / sumExp).toFixed(4)));
+    weights.push(probs);
+
+    // Shannon entropy (bits) measures focus vs dispersion
+    let entropy = 0;
+    for (const p of probs) {
+      if (p > 1e-6) entropy -= p * Math.log2(p);
+    }
+    entropyByToken.push(Number(entropy.toFixed(2)));
+  }
+
+  return { tokens, headMode, temperature: safeTemp, weights, logits, entropyByToken };
 }
 
 /* =========================================================================
@@ -681,6 +975,253 @@ ${sanitizedUser || '(empty)'}
     severity,
     findings,
     hardenedSystemPrompt,
+  };
+}
+
+/* =========================================================================
+ * 4B. Interactive LLM Architecture Decision Tree Engine
+ * ========================================================================= */
+
+export type ArchitectureKind = 'Prompting' | 'Hybrid RAG' | 'LoRA Fine-Tune' | 'Tool-Use Agent';
+export type PrivacyMode = 'cloud' | 'vpc' | 'local';
+
+export interface ArchitectureDecisionInput {
+  dataFreshness: 1 | 2 | 3 | 4; // 1=Static, 2=Weekly, 3=Hourly/Daily, 4=Real-Time Live APIs
+  corpusSize: 1 | 2 | 3 | 4;    // 1=<50 pages, 2=50-5k docs, 3=5k-500k docs, 4=500k+ / specialized domain
+  latencyBudget: 1 | 2 | 3 | 4; // 1=<300ms, 2=<1.5s, 3=2-5s, 4=Async 10s+
+  privacyMode: PrivacyMode;     // cloud | vpc | local
+}
+
+export interface ArchitectureScoreRow {
+  kind: ArchitectureKind;
+  score: number;
+  summary: string;
+}
+
+export interface ArchitectureDecisionResult {
+  recommended: ArchitectureKind;
+  runnerUp: ArchitectureKind;
+  scores: ArchitectureScoreRow[];
+  rationale: string;
+  deploymentTarget: string;
+  targetLatencyP95: string;
+  estimatedMonthlyCost: string;
+  stackChecklist: string[];
+  pitfalls: string[];
+}
+
+export function evaluateLlmArchitecture(input: ArchitectureDecisionInput): ArchitectureDecisionResult {
+  const { dataFreshness, corpusSize, latencyBudget, privacyMode } = input;
+
+  let sPrompt = 42;
+  let sRag = 40;
+  let sLora = 32;
+  let sAgent = 30;
+
+  // 1. Data Freshness
+  if (dataFreshness === 1) {
+    sPrompt += 24;
+    sLora += 22;
+    sRag += 6;
+    sAgent -= 10;
+  } else if (dataFreshness === 2) {
+    sPrompt += 14;
+    sRag += 20;
+    sLora += 6;
+  } else if (dataFreshness === 3) {
+    sRag += 30;
+    sAgent += 16;
+    sLora -= 16;
+    sPrompt -= 8;
+  } else {
+    // Real-time live APIs & state mutations
+    sAgent += 42;
+    sRag += 14;
+    sLora -= 24;
+    sPrompt -= 18;
+  }
+
+  // 2. Corpus Size
+  if (corpusSize === 1) {
+    sPrompt += 30;
+    sRag -= 8;
+    sLora -= 12;
+  } else if (corpusSize === 2) {
+    sRag += 24;
+    sPrompt += 6;
+    sAgent += 8;
+  } else if (corpusSize === 3) {
+    sRag += 32;
+    sLora += 14;
+    sPrompt -= 22;
+    sAgent += 10;
+  } else {
+    sRag += 26;
+    sLora += 30;
+    sPrompt -= 30;
+    sAgent += 12;
+  }
+
+  // 3. Latency Budget
+  if (latencyBudget === 1) {
+    // Ultra-low <300ms
+    sLora += 34;
+    sPrompt += 12;
+    sRag -= 8;
+    sAgent -= 32;
+  } else if (latencyBudget === 2) {
+    sPrompt += 14;
+    sRag += 16;
+    sLora += 14;
+    sAgent -= 10;
+  } else if (latencyBudget === 3) {
+    sRag += 12;
+    sAgent += 18;
+    sPrompt += 4;
+  } else {
+    sAgent += 28;
+    sRag += 10;
+  }
+
+  // 4. Privacy / Local Mode adjustments
+  if (privacyMode === 'local') {
+    sLora += 12; // Small Q4 fine-tuned 8B local model shines on-prem
+    sRag += 8;
+  } else if (privacyMode === 'vpc') {
+    sRag += 6;
+    sAgent += 4;
+  } else {
+    sPrompt += 4;
+  }
+
+  const clamp100 = (n: number) => Math.max(5, Math.min(99, Math.round(n)));
+
+  const summaries: Record<ArchitectureKind, string> = {
+    Prompting: 'Structured system prompt + prompt caching inside a single long-context window.',
+    'Hybrid RAG': 'BM25 lexical + dense vector retrieval with cross-encoder reranking and inline citations.',
+    'LoRA Fine-Tune': 'QLoRA / LoRA domain adapter on a compact 7B–14B open-weight model for fast, consistent outputs.',
+    'Tool-Use Agent': 'ReAct / MCP orchestrator invoking live read/write APIs with schema validation and budget caps.',
+  };
+
+  const scores: ArchitectureScoreRow[] = [
+    { kind: 'Prompting' as const, score: clamp100(sPrompt), summary: summaries.Prompting },
+    { kind: 'Hybrid RAG' as const, score: clamp100(sRag), summary: summaries['Hybrid RAG'] },
+    { kind: 'LoRA Fine-Tune' as const, score: clamp100(sLora), summary: summaries['LoRA Fine-Tune'] },
+    { kind: 'Tool-Use Agent' as const, score: clamp100(sAgent), summary: summaries['Tool-Use Agent'] },
+  ].sort((a, b) => b.score - a.score);
+
+  const recommended = scores[0].kind;
+  const runnerUp = scores[1].kind;
+
+  const isLocal = privacyMode === 'local';
+  const isVpc = privacyMode === 'vpc';
+
+  const deploymentTarget = isLocal
+    ? '100% Air-Gapped Local (Ollama / vLLM / llama.cpp on local GPU)'
+    : isVpc
+      ? 'Private VPC / Zero-Data-Retention Endpoint (Bedrock / Vertex / Azure OpenAI)'
+      : 'Managed Frontier Cloud API (Gemini 2.5 / Claude Sonnet / GPT-4o)';
+
+  const targetLatencyP95 =
+    recommended === 'LoRA Fine-Tune'
+      ? '140–320 ms (quantized 8B adapter)'
+      : recommended === 'Prompting'
+        ? '450–1,200 ms (with KV prompt caching)'
+        : recommended === 'Hybrid RAG'
+          ? '900–2,200 ms (retrieve + rerank + generate)'
+          : '2.5–9.0 s (multi-step tool execution)';
+
+  const estimatedMonthlyCost =
+    isLocal
+      ? recommended === 'LoRA Fine-Tune'
+        ? '$0 API / mo (~$150–$400/mo amortized 24GB GPU + one-time $15 QLoRA run)'
+        : '$0 API / mo (~$120–$350/mo amortized local RTX 4090 / Apple M-series node)'
+      : recommended === 'Prompting'
+        ? '$25–$180 / mo (cached input tokens at 50–90% discount; 10k–50k calls)'
+        : recommended === 'Hybrid RAG'
+          ? '$140–$650 / mo (LLM tokens + managed vector DB + embedding refresh)'
+          : recommended === 'LoRA Fine-Tune'
+            ? '$350–$1,100 / mo (dedicated vLLM/TGI GPU replica + eval pipeline)'
+            : '$280–$1,400 / mo (3–6 LLM turns per task + tool telemetry & guardrails)';
+
+  const stackByArch: Record<ArchitectureKind, string[]> = {
+    Prompting: [
+      isLocal ? 'Inference: Ollama / vLLM serving Llama 3.1 8B or Qwen 2.5 14B (Q4_K_M)' : 'Inference: Frontier API with explicit prompt caching enabled',
+      'Prompt Contract: P.C.T.F. XML tags + strict JSON Schema / structured outputs',
+      'Context Strategy: Pin stable handbook/policy docs in cached system prefix',
+      'Evaluation: 50-case golden regression suite run on every prompt edit',
+      'Safety: XML untrusted-input isolation + abstention fallback token',
+      'Observability: Token spend & latency P95 tracking per prompt version',
+    ],
+    'Hybrid RAG': [
+      isLocal ? 'Embeddings & Index: Local BGE-M3 / Nomic-Embed + Qdrant or SQLite-VSS (BM25 + HNSW)' : 'Embeddings & Index: Hybrid BM25 + dense vector index (Qdrant / pgvector)',
+      'Ingestion Pipeline: Structure-aware chunking (300–500 tok, 15% overlap) + incremental sync',
+      'Retrieval Fusion: Reciprocal Rank Fusion (RRF) + lightweight cross-encoder reranker',
+      isLocal ? 'Generator: Local vLLM / Ollama model constrained strictly to retrieved chunk IDs' : 'Generator: Low-latency LLM with mandatory inline [chunk_id] citations',
+      'Access Control: Document-level ACL filtering applied BEFORE vector top-K return',
+      'Evaluation: Measure Recall@5, Faithfulness, and Citation Accuracy separately',
+    ],
+    'LoRA Fine-Tune': [
+      'Dataset Curation: 1,000–10,000 audited (input, gold_output) JSONL pairs with PII scrubbed',
+      'Training Harness: Unsloth / Axolotl / PEFT QLoRA (rank r=16–32, alpha=32, 4-bit base)',
+      isLocal ? 'Serving: Merge adapter to GGUF (Q4_K_M / Q8_0) on Ollama or vLLM locally' : 'Serving: Dedicated LoRA-multiplexed vLLM / Together / Bedrock custom endpoint',
+      'Guardrail Baseline: Compare tuned model vs few-shot prompt baseline on held-out eval split',
+      'Drift Control: Scheduled quarterly re-tuning + fallback router for out-of-distribution inputs',
+      'Latency Optimization: Speculative decoding or quantized KV cache for sub-300ms P95',
+    ],
+    'Tool-Use Agent': [
+      isLocal ? 'Orchestrator: Local tool-calling model (Qwen 2.5 / Llama 3.1) + MCP stdio servers' : 'Orchestrator: Frontier tool-calling model + Model Context Protocol (MCP) servers',
+      'Tool Contracts: Strict JSON Schema arguments, read-only vs write separation, dry-run mode',
+      'Execution Guardrails: Max step budget (<= 8 turns), wall-clock timeout, and spend ceiling',
+      'Authorization: Enforce RBAC & policy checks inside backend tool executors (never prompt-only)',
+      'Human-in-the-Loop: Approval gate before irreversible state-mutating tool actions',
+      'Observability: Full trajectory tracing (Thought -> Tool Call -> Observation) + replay evals',
+    ],
+  };
+
+  const pitfallsByArch: Record<ArchitectureKind, string[]> = {
+    Prompting: [
+      'Stuffing >50k uncached tokens per turn destroys P95 latency and triggers lost-in-the-middle recall drops.',
+      'Skipping a golden eval set causes silent quality regressions whenever prompts are tweaked.',
+      'Mixing untrusted user text with instructions without XML delimiters invites OWASP LLM01 injection.',
+      'Relying on prompt prose instead of JSON Schema structured outputs breaks downstream parsers.',
+    ],
+    'Hybrid RAG': [
+      'Vector-only search misses exact error codes, SKUs, and CVE IDs — always combine BM25 + dense vectors.',
+      'Naive fixed-character splits cut tables and code blocks in half, tanking retrieval faithfulness.',
+      'Missing ACL metadata filters in the vector store leaks restricted tenant documents across users.',
+      'Skipping a reranker floods the context window with noisy chunks and raises hallucination rates.',
+    ],
+    'LoRA Fine-Tune': [
+      'Fine-tuning teaches style, format, and domain reasoning — NOT fast-changing facts (pair with RAG for freshness).',
+      'Training on synthetic or noisy labels causes catastrophic overfitting and degrades general instruction following.',
+      'Ignoring eval parity vs a well-engineered few-shot prompt wastes GPU budget unnecessarily.',
+      'Forgetting data-lineage governance makes GDPR/right-to-erasure compliance painful later.',
+    ],
+    'Tool-Use Agent': [
+      'Unbounded retry loops burn token budgets rapidly — always enforce hard max_steps and circuit breakers.',
+      'Prompt injection embedded in scraped web pages or ticket bodies can hijack tool calls (indirect LLM01).',
+      'Exposing overly broad SQL/shell tools without strict parameter allowlists creates severe blast radius.',
+      'Lack of deterministic trajectory logging makes intermittent multi-step failures nearly impossible to debug.',
+    ],
+  };
+
+  const freshnessDesc = ['static knowledge', 'weekly-updated docs', 'hourly/daily changing data', 'real-time live APIs'][dataFreshness - 1];
+  const corpusDesc = ['a compact (<50 pages)', 'a team-scale (50–5k docs)', 'an enterprise-scale (5k–500k docs)', 'a massive/specialized (500k+ records)'][corpusSize - 1];
+  const latencyDesc = ['ultra-low (<300ms)', 'fast (<1.5s)', 'interactive (2–5s)', 'async/batch (10s+)'][latencyBudget - 1];
+
+  const rationale = `With ${freshnessDesc}, ${corpusDesc} corpus, and a ${latencyDesc} latency budget under ${privacyMode.toUpperCase()} governance, ${recommended} delivers the strongest accuracy-to-complexity ratio (${scores[0].score}/100 fit). Runner-up: ${runnerUp} (${scores[1].score}/100).`;
+
+  return {
+    recommended,
+    runnerUp,
+    scores,
+    rationale,
+    deploymentTarget,
+    targetLatencyP95,
+    estimatedMonthlyCost,
+    stackChecklist: stackByArch[recommended],
+    pitfalls: pitfallsByArch[recommended],
   };
 }
 

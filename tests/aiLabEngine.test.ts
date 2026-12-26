@@ -8,7 +8,10 @@ import {
   estimateLocalVramGb,
   lintAndBuildPrompt,
   chunkAndRetrieve,
+  computeSimilarityMatrix,
+  computeSelfAttention,
   analyzePromptSecurity,
+  evaluateLlmArchitecture,
   exportStudyNotesMarkdown,
 } from '../src/lib/aiLabEngine.ts';
 import { curriculumData } from '../src/data/curriculum.ts';
@@ -90,7 +93,7 @@ test('RAG chunker ranks semantically matching chunk highest', () => {
     'CSS grid layouts adapt fluidly across 390px mobile, 768px tablet, and 1440px desktop screens.',
   ].join('\n\n');
 
-  const { chunks, topMatches } = chunkAndRetrieve(
+  const { chunks, topMatches, embeddingStats } = chunkAndRetrieve(
     corpus,
     'How does Ollama reduce GPU VRAM with quantized weights?',
     150,
@@ -101,6 +104,38 @@ test('RAG chunker ranks semantically matching chunk highest', () => {
   assert.equal(topMatches.length, 2);
   assert.ok(topMatches[0].score > topMatches[1].score);
   assert.match(topMatches[0].text, /Ollama/);
+  assert.equal(embeddingStats.totalChunks, chunks.length);
+  assert.ok(embeddingStats.storageKb1536 > 0);
+});
+
+test('cosine similarity matrix & scaled dot-product self-attention produce valid distributions', () => {
+  const sim = computeSimilarityMatrix([
+    'RAG vector retrieval searches overlapping chunks.',
+    'Vector search ranks chunks using cosine similarity.',
+    'CSS grid layouts scale cleanly on mobile screens.',
+  ]);
+  assert.equal(sim.cosineMatrix[0][0], 1);
+  assert.ok(sim.cosineMatrix[0][1] > sim.cosineMatrix[0][2]);
+
+  const sharp = computeSelfAttention('The model attended to the key token because it carried context', 'semantic', 0.5);
+  const soft = computeSelfAttention('The model attended to the key token because it carried context', 'semantic', 2.0);
+  assert.equal(sharp.tokens.length, 11);
+  for (const row of sharp.weights) {
+    const sum = row.reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(sum - 1) < 0.01, `Attention row must sum to ~1, got ${sum}`);
+  }
+  assert.ok(soft.entropyByToken[0] > sharp.entropyByToken[0], 'Higher temperature must raise attention entropy');
+
+  // Wave 3: 6 model tiers + 4 attention heads (Syntax, Coreference, Positional, Semantic)
+  assert.equal(calculateModelCosts(1000, 300, 100).length, 6);
+  for (const head of ['syntax', 'coreference', 'positional', 'semantic'] as const) {
+    const res = computeSelfAttention('const score = softmax(q * k / sqrt(d))', head, 1.0);
+    assert.ok(res.tokens.length >= 6);
+    for (const row of res.weights) {
+      const sum = row.reduce((a, b) => a + b, 0);
+      assert.ok(Math.abs(sum - 1) < 0.01, `${head} attention row must sum to ~1, got ${sum}`);
+    }
+  }
 });
 
 test('prompt injection analyzer detects OWASP LLM01 attacks & escapes delimiters', () => {
@@ -121,6 +156,43 @@ test('prompt injection analyzer detects OWASP LLM01 attacks & escapes delimiters
   );
   assert.equal(benign.severity, 'SAFE');
   assert.equal(benign.findings.length, 0);
+});
+
+test('LLM architecture decision tree recommends Prompting, Hybrid RAG, LoRA Fine-Tune, and Tool-Use Agent accurately', () => {
+  const prompting = evaluateLlmArchitecture({
+    dataFreshness: 1,
+    corpusSize: 1,
+    latencyBudget: 2,
+    privacyMode: 'cloud',
+  });
+  assert.equal(prompting.recommended, 'Prompting');
+
+  const rag = evaluateLlmArchitecture({
+    dataFreshness: 3,
+    corpusSize: 3,
+    latencyBudget: 2,
+    privacyMode: 'vpc',
+  });
+  assert.equal(rag.recommended, 'Hybrid RAG');
+
+  const lora = evaluateLlmArchitecture({
+    dataFreshness: 1,
+    corpusSize: 4,
+    latencyBudget: 1,
+    privacyMode: 'local',
+  });
+  assert.equal(lora.recommended, 'LoRA Fine-Tune');
+  assert.match(lora.deploymentTarget, /Local/i);
+
+  const agent = evaluateLlmArchitecture({
+    dataFreshness: 4,
+    corpusSize: 2,
+    latencyBudget: 4,
+    privacyMode: 'cloud',
+  });
+  assert.equal(agent.recommended, 'Tool-Use Agent');
+  assert.ok(agent.stackChecklist.length >= 5);
+  assert.ok(agent.pitfalls.length >= 4);
 });
 
 test('markdown study log exporter includes progress and personal notes', () => {

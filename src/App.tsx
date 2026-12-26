@@ -50,12 +50,20 @@ const LAB_LABELS: Record<LabTabId, { title: string; summary: string }> = {
     summary: 'Compose P.C.T.F. prompts, switch CoT/ToT/ReAct patterns, and lint clichés.',
   },
   tokens: {
-    title: 'Token, Cost & VRAM Lab',
-    summary: 'Inspect subword tokens, compare API spend, and size local Ollama VRAM.',
+    title: 'Token & Attention Lab',
+    summary: 'Inspect BPE token chips, compare 6 model pricing tiers, and explore interactive self-attention heatmaps.',
   },
   rag: {
-    title: 'RAG Chunk & Retrieval Simulator',
-    summary: 'Tune chunk size & overlap and inspect live TF-IDF cosine retrieval scores.',
+    title: 'RAG Chunk & Overlap Visualizer',
+    summary: 'Inspect live chunk overlaps, embedding storage/cost, and TF-IDF cosine retrieval.',
+  },
+  attention: {
+    title: 'Cosine Similarity & Attention Explorer',
+    summary: 'Explore dense embedding cosine matrices and scaled dot-product self-attention weights.',
+  },
+  architecture: {
+    title: 'LLM Architecture Decision Tree',
+    summary: 'Choose between Prompting, Hybrid RAG, LoRA Fine-Tune, and Tool-Use Agents with stack & cost output.',
   },
   security: {
     title: 'Prompt Injection Red-Team Lab',
@@ -121,9 +129,16 @@ function getInitialRouteState(): { view: ActiveView; day: number; labTab: LabTab
         : 1;
   const tabParam = params.get('tab');
   const validTab: LabTabId =
-    tabParam === 'prompt' || tabParam === 'tokens' || tabParam === 'rag' || tabParam === 'security'
-      ? tabParam
-      : 'prompt';
+    tabParam === 'token-attention'
+      ? 'tokens'
+      : tabParam === 'prompt' ||
+          tabParam === 'tokens' ||
+          tabParam === 'rag' ||
+          tabParam === 'attention' ||
+          tabParam === 'architecture' ||
+          tabParam === 'security'
+        ? tabParam
+        : 'tokens';
   return { view: viewParam, day: validDay, labTab: validTab };
 }
 
@@ -140,6 +155,7 @@ export default function App() {
   const [completedDays, setCompletedDays] = useState<number[]>([]);
   const [quizResults, setQuizResults] = useState<Record<number, boolean>>({});
   const [journalNotes, setJournalNotes] = useState<Record<number, string>>({});
+  const [streakDays, setStreakDays] = useState<number>(0);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'All' | CurriculumCategory>('All');
@@ -169,6 +185,11 @@ export default function App() {
       if (savedNotes) {
         const parsed = JSON.parse(savedNotes);
         if (parsed && typeof parsed === 'object') setJournalNotes(parsed);
+      }
+      const savedStreak = localStorage.getItem('ai-mastery-streak');
+      if (savedStreak) {
+        const parsed = JSON.parse(savedStreak) as { current?: number };
+        if (typeof parsed?.current === 'number') setStreakDays(parsed.current);
       }
     } catch {
       // ignore corrupted storage
@@ -222,10 +243,29 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeView, showSetupGuide]);
 
+  const bumpDailyStreak = () => {
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const yd = new Date();
+      yd.setDate(yd.getDate() - 1);
+      const yesterday = yd.toISOString().slice(0, 10);
+      const raw = localStorage.getItem('ai-mastery-streak');
+      const prev = raw ? (JSON.parse(raw) as { current?: number; lastDate?: string }) : {};
+      if (prev.lastDate === today) return;
+      const next = prev.lastDate === yesterday ? (prev.current ?? 0) + 1 : 1;
+      localStorage.setItem('ai-mastery-streak', JSON.stringify({ current: next, lastDate: today }));
+      setStreakDays(next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const toggleDayCompletion = (id: number) => {
     setCompletedDays((prev) => {
-      const next = prev.includes(id) ? prev.filter((d) => d !== id) : [...prev, id];
+      const adding = !prev.includes(id);
+      const next = adding ? [...prev, id] : prev.filter((d) => d !== id);
       localStorage.setItem('ai-mastery-completed', JSON.stringify(next));
+      if (adding) bumpDailyStreak();
       return next;
     });
   };
@@ -234,6 +274,7 @@ export default function App() {
     setQuizResults((prev) => {
       const next = { ...prev, [dayId]: prev[dayId] || passed };
       localStorage.setItem('ai-mastery-quizzes', JSON.stringify(next));
+      if (passed) bumpDailyStreak();
       return next;
     });
   };
@@ -454,7 +495,7 @@ export default function App() {
                 Completion
               </span>
               <span className="text-sm font-semibold font-mono text-foreground">
-                {completedDays.length}/{curriculumData.length} Days · {quizzesPassedCount} Quizzes
+                {completedDays.length}/{curriculumData.length} Days · {quizzesPassedCount} Quizzes · {streakDays}d Streak
               </span>
             </div>
             <span className="text-sm font-mono font-bold text-indigo-500">

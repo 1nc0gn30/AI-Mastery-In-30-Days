@@ -1,6 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import Markdown from 'react-markdown';
-import { motion, AnimatePresence } from 'motion/react';
 import {
   CheckCircle2,
   ChevronRight,
@@ -27,11 +26,16 @@ import { curriculumData, type CurriculumCategory, type DayContent } from './data
 import { dayQuizzes } from './data/quizzes';
 import { exportStudyNotesMarkdown, type LabTabId } from './lib/aiLabEngine';
 import { cn } from './lib/utils';
-import { OnboardingModal } from './components/OnboardingModal';
-import { InteractiveLab } from './components/InteractiveLab';
 import { DayQuiz } from './components/DayQuiz';
 import { DayJournal } from './components/DayJournal';
 import { SupportFooter } from './components/SupportFooter';
+
+const OnboardingModal = lazy(() =>
+  import('./components/OnboardingModal').then((m) => ({ default: m.OnboardingModal }))
+);
+const InteractiveLab = lazy(() =>
+  import('./components/InteractiveLab').then((m) => ({ default: m.InteractiveLab }))
+);
 
 type ActiveView = 'curriculum' | 'lab';
 type CompletionFilter = 'all' | 'todo' | 'done';
@@ -343,7 +347,7 @@ export default function App() {
   return (
     <div className="flex h-screen bg-background text-foreground overflow-hidden selection:bg-indigo-500/30 pt-16">
       {/* Top Navigation Header */}
-      <header className="fixed top-0 left-0 right-0 h-16 border-b border-border-u bg-background/90 backdrop-blur-xl z-40">
+      <header className="fixed top-0 left-0 right-0 h-16 border-b border-border-u bg-background/95 sm:bg-background/90 sm:backdrop-blur-xl z-40">
         <div className="h-full px-4 sm:px-6 flex items-center justify-between gap-3">
           {/* Left: Mobile Menu + Brand */}
           <div className="flex items-center gap-3 min-w-0">
@@ -441,25 +445,21 @@ export default function App() {
       </header>
 
       {/* Mobile Sidebar Backdrop */}
-      <AnimatePresence>
-        {sidebarOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm z-40 md:hidden"
-            onClick={() => setSidebarOpen(false)}
-          />
-        )}
-      </AnimatePresence>
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm z-40 md:hidden transition-opacity"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
 
       {/* Left Curriculum Sidebar */}
       <aside
         aria-label="30-day syllabus navigation"
         className={cn(
-          'fixed inset-y-0 left-0 z-50 w-80 max-w-[85vw] bg-sidebar-u border-r border-border-u flex flex-col transition-transform duration-300 ease-out shrink-0',
-          activeView === 'curriculum' && 'md:static md:translate-x-0',
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+          'fixed inset-y-0 left-0 z-50 w-80 max-w-[85vw] bg-sidebar-u border-r border-border-u flex-col transition-transform duration-300 ease-out shrink-0',
+          activeView === 'curriculum' && 'md:static md:translate-x-0 md:flex',
+          sidebarOpen ? 'flex translate-x-0' : 'hidden -translate-x-full'
         )}
       >
         {/* Mobile Drawer Header */}
@@ -665,7 +665,9 @@ export default function App() {
         <main ref={mainScrollRef} className="flex-1 overflow-y-auto">
           {activeView === 'lab' ? (
             <>
-              <InteractiveLab activeTab={activeLabTab} onSelectTab={setActiveLabTab} />
+              <Suspense fallback={<div className="p-10 text-center text-sm text-muted-u">Loading Interactive AI Lab…</div>}>
+                <InteractiveLab activeTab={activeLabTab} onSelectTab={setActiveLabTab} />
+              </Suspense>
               <div className="max-w-5xl mx-auto px-4 sm:px-6">
                 <SupportFooter />
               </div>
@@ -704,9 +706,9 @@ export default function App() {
                       </h2>
                     ),
                     h3: ({ children }) => (
-                      <h3 className="text-xs font-bold tracking-[0.2em] mt-8 mb-3 text-indigo-600 dark:text-indigo-400 uppercase font-mono border-b border-border-u pb-2">
+                      <h2 className="text-xs font-bold tracking-[0.2em] mt-8 mb-3 text-indigo-600 dark:text-indigo-400 uppercase font-mono border-b border-border-u pb-2">
                         {children}
-                      </h3>
+                      </h2>
                     ),
                     p: ({ children }) => (
                       <p className="text-foreground/80 leading-relaxed mb-5 text-base">{children}</p>
@@ -851,9 +853,11 @@ export default function App() {
       </div>
 
       {/* On-Demand Setup Guide Modal */}
-      <AnimatePresence>
-        {showSetupGuide && <OnboardingModal onClose={() => setShowSetupGuide(false)} />}
-      </AnimatePresence>
+      {showSetupGuide && (
+        <Suspense fallback={null}>
+          <OnboardingModal onClose={() => setShowSetupGuide(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

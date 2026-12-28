@@ -14,6 +14,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.json" />
+    <link rel="alternate" type="text/plain" title="LLMs Index (llms.txt)" href="/llms.txt" />
     <meta name="theme-color" content="#09090b" />
 
     <!-- Fonts (Non-Blocking) -->
@@ -142,7 +143,21 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="min-h-screen bg-[#09090b] text-zinc-100 p-6 sm:p-10">
+        <main class="max-w-5xl mx-auto space-y-4">
+          <p class="font-mono text-xs uppercase tracking-widest text-emerald-400">
+            30-DAY AI ENGINEERING CURRICULUM · ZERO ACCOUNTS · ZERO API KEYS
+          </p>
+          <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">
+            AI Mastery in 30 Days — Free Interactive AI Course &amp; Lab
+          </h1>
+          <p class="text-base text-zinc-400 max-w-2xl leading-relaxed">
+            Master LLMs, P.C.T.F. prompt engineering, RAG retrieval, Model Context Protocol (MCP), local Ollama inference, and OWASP LLM security through 30 hands-on daily lessons, 30 quizzes, and 6 deterministic client-side engineering labs.
+          </p>
+        </main>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
     <script>
       (function () {

@@ -1,0 +1,40 @@
+# AI Mastery in 30 Days — Free Interactive AI Engineering Course & Lab
+
+> Free, 100% open-access 30-day AI engineering curriculum and client-side workbench covering LLM fundamentals, structured prompting, multimodal tooling, RAG pipelines, Model Context Protocol (MCP), multi-agent orchestration, local Ollama inference, and OWASP LLM security. Zero accounts, paywalls, or API keys required.
+> Author: Neal Frazier (Neal Frazier Tech • NullAI Platform)
+> Canonical URL: https://ai-mastery.nealfrazier.tech/
+> GitHub: https://github.com/1nc0gn30/AI-Mastery-In-30-Days
+
+## Curriculum Tracks (30 Days)
+- **Foundations (Days 1–7)**: Transformers, tokenization, sampling parameters, P.C.T.F. structured prompting, Few-Shot, Chain-of-Thought, Tree-of-Thoughts, and ReAct patterns.
+- **Multimodal & Tooling (Days 8–14)**: Vision, audio, structured JSON outputs, function calling, evaluation harnesses, and workflow automation.
+- **Advanced RAG & Context Engineering (Days 15–22)**: Embeddings, chunk size and overlap strategies, hybrid retrieval, reranking, context-window budgeting, and vector search.
+- **Agents, Local Models & Security (Days 23–30)**: Model Context Protocol (MCP), multi-agent frameworks, local Ollama & GGUF quantization (`Q4`, `Q8`, `FP16`), VRAM sizing, and OWASP LLM01–LLM10 security hardening.
+
+## 6 Client-Side Interactive AI Labs (Zero API Keys Required)
+1. **P.C.T.F. Prompt Builder & Linter**: Interactive composer with Zero-Shot, Few-Shot, CoT, ToT, and ReAct templates plus static quality scoring.
+2. **Token, Cost & Attention Lab**: Deterministic BPE-style subword inspector, 30-day API cost calculator, attention heatmap, and Ollama GGUF VRAM estimator.
+3. **RAG Chunk & Overlap Visualizer**: Live document splitter testing chunk sizes, overlap ratios, and boundary behavior.
+4. **Cosine Similarity & TF-IDF Retrieval Explorer**: Client-side retrieval ranking over custom corpus snippets.
+5. **Architecture Decision Tree**: Guided model, context, RAG vs. fine-tuning, and local vs. cloud deployment selector.
+6. **OWASP LLM01 Prompt Injection Red-Team Lab**: Static detector for instruction overrides, delimiter breakouts, jailbreaks, and secret/PII leakage with XML-delimited prompt hardening.
+
+## Built-In Study Features & Privacy
+- **30 Per-Day Engineering Quizzes** with instant explanations.
+- **Persistent Study Journal** saved exclusively in browser `localStorage` with one-click Markdown (`.md`) export.
+- **Deep-Link Navigation**: Jump directly to any day via `/?day=1` through `/?day=30`, or step with `Alt+Left` / `Alt+Right`.
+- **Zero Server Tracking**: All labs, quizzes, and journal reflections execute 100% locally in the browser.
+
+## Machine-Readable Endpoints
+- [Home & Course Portal](https://ai-mastery.nealfrazier.tech/)
+- [LLMs Index](https://ai-mastery.nealfrazier.tech/llms.txt)
+- [AI Directives](https://ai-mastery.nealfrazier.tech/ai.txt)
+- [Sitemap](https://ai-mastery.nealfrazier.tech/sitemap.xml)
+- [Robots](https://ai-mastery.nealfrazier.tech/robots.txt)
+
+## Ecosystem & Optional Support
+- Engineered by Neal Frazier Tech (@1nc0gn30) • NullAI Platform
+- Free Learning Network: https://www.nealfrazier.tech/learn
+- Main Hub: https://www.nealfrazier.tech/ | NullAI: https://nullai.tech/ | Zoth Studio: https://zoth.tech/
+- Buy Us a Coffee (Optional): https://buy.stripe.com/3cIfZg27PdKo2D64Ocfw40X
+- Solana Tip (Optional): GG2eQbVh8ut1BK6j1A2tz7pSySdLpD38BgyEhGcxdXoK
